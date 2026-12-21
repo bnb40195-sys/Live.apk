@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer TV screen frame -->
+    <path
+        android:fillColor="#e5a93b"
+        android:pathData="M30,36h48a8,8 0 0,1 8,8v26a8,8 0 0,1 -8,8h-48a8,8 0 0,1 -8,-8v-26a8,8 0 0,1 8,-8z" />
+    <!-- Inner dark screen -->
+    <path
+        android:fillColor="#071422"
+        android:pathData="M33,41h42a4,4 0 0,1 4,4v20a4,4 0 0,1 -4,4h-42a4,4 0 0,1 -4,-4v-20a4,4 0 0,1 4,-4z" />
+    <!-- Play triangle -->
+    <path
+        android:fillColor="#e5a93b"
+        android:pathData="M49,48l16,7l-16,7z" />
+    <!-- TV stand -->
+    <path
+        android:fillColor="#e5a93b"
+        android:pathData="M42,81h24v4h-24z" />
+</vector>
