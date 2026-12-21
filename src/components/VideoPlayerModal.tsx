@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
+  ListVideo,
   Maximize2,
   Minimize2,
   Pause,
@@ -22,6 +23,18 @@ import {
   useDataSaver,
 } from '../context/DataSaverContext';
 import { ChannelLogo } from './ChannelLogo';
+
+interface AndroidPipBridge {
+  enterPip?: () => boolean;
+  isPipSupported?: () => boolean;
+  setVideoPlaying?: (playing: boolean) => void;
+}
+
+declare global {
+  interface Window {
+    AndroidPiP?: AndroidPipBridge;
+  }
+}
 
 interface VideoPlayerModalProps {
   channel: Channel;
@@ -55,6 +68,8 @@ export function VideoPlayerModal({
   const hlsRef = useRef<Hls | null>(null);
   const retryCountRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
+  const hideControlsTimerRef = useRef<number | null>(null);
+  const pipNoticeTimerRef = useRef<number | null>(null);
 
   const serverOptions = [
     ...(channel.servers?.primary || channel.streamUrl
@@ -82,13 +97,98 @@ export function VideoPlayerModal({
   const [isMuted, setIsMuted] = useState(false);
   const [volume, setVolume] = useState(0.9);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showControls, setShowControls] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [qualities, setQualities] = useState<QualityLevel[]>([]);
   const [activeQuality, setActiveQuality] = useState<number>(-1);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [retrying, setRetrying] = useState(false);
+  const [isInPip, setIsInPip] = useState(false);
+  const [pipNotice, setPipNotice] = useState<string | null>(null);
 
   const activeUrl =
     serverOptions.find((s) => s.id === selectedServer)?.url || serverOptions[0]?.url;
+
+  const scheduleHideControls = useCallback(() => {
+    if (hideControlsTimerRef.current !== null) {
+      window.clearTimeout(hideControlsTimerRef.current);
+      hideControlsTimerRef.current = null;
+    }
+    if (status === 'playing' && isPlaying && !drawerOpen) {
+      hideControlsTimerRef.current = window.setTimeout(() => {
+        setShowControls(false);
+      }, 3500);
+    }
+  }, [status, isPlaying, drawerOpen]);
+
+  const revealControls = useCallback(() => {
+    setShowControls(true);
+    scheduleHideControls();
+  }, [scheduleHideControls]);
+
+  const showPipMessage = useCallback((msg: string) => {
+    if (pipNoticeTimerRef.current !== null) {
+      window.clearTimeout(pipNoticeTimerRef.current);
+    }
+    setPipNotice(msg);
+    pipNoticeTimerRef.current = window.setTimeout(() => {
+      setPipNotice(null);
+    }, 3000);
+  }, []);
+
+  // Automatically enter true fullscreen viewport & request native fullscreen if allowed
+  useEffect(() => {
+    const el = containerRef.current;
+    if (el && !document.fullscreenElement) {
+      el.requestFullscreen?.().catch(() => {
+        // Fallback edge-to-edge 100dvh fullscreen stage is already active
+      });
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      if (hideControlsTimerRef.current !== null) {
+        window.clearTimeout(hideControlsTimerRef.current);
+      }
+      if (pipNoticeTimerRef.current !== null) {
+        window.clearTimeout(pipNoticeTimerRef.current);
+      }
+      window.AndroidPiP?.setVideoPlaying?.(false);
+      if (document.fullscreenElement === el) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    };
+  }, []);
+
+  // Keep Android native PiP bridge informed of active playback state
+  useEffect(() => {
+    window.AndroidPiP?.setVideoPlaying?.(status === 'playing' && isPlaying);
+  }, [status, isPlaying]);
+
+  // Listen to Web & Android Picture-in-Picture state changes
+  useEffect(() => {
+    const video = videoRef.current;
+    const onEnterPip = () => setIsInPip(true);
+    const onLeavePip = () => setIsInPip(false);
+    const onAndroidPipEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ active?: boolean }>).detail;
+      setIsInPip(Boolean(detail?.active));
+    };
+
+    video?.addEventListener('enterpictureinpicture', onEnterPip);
+    video?.addEventListener('leavepictureinpicture', onLeavePip);
+    window.addEventListener('android-pip-change', onAndroidPipEvent);
+    return () => {
+      video?.removeEventListener('enterpictureinpicture', onEnterPip);
+      video?.removeEventListener('leavepictureinpicture', onLeavePip);
+      window.removeEventListener('android-pip-change', onAndroidPipEvent);
+    };
+  }, []);
+
+  useEffect(() => {
+    scheduleHideControls();
+  }, [status, isPlaying, drawerOpen, scheduleHideControls]);
 
   useEffect(() => {
     setSelectedServer(pickPreferredServerId(channel, customStreamUrl, isLowDataActive));
@@ -124,6 +224,7 @@ export function VideoPlayerModal({
 
     if (!activeUrl) {
       setStatus('no-stream');
+      setShowControls(true);
       setRetrying(false);
       return;
     }
@@ -131,6 +232,7 @@ export function VideoPlayerModal({
     if (!video) return;
 
     setStatus('loading');
+    setShowControls(true);
     setRetrying(false);
     setQualities([]);
     retryCountRef.current = 0;
@@ -195,6 +297,7 @@ export function VideoPlayerModal({
 
         setRetrying(false);
         setStatus('error');
+        setShowControls(true);
         setIsPlaying(false);
         hls.destroy();
         hlsRef.current = null;
@@ -217,6 +320,7 @@ export function VideoPlayerModal({
       const handleError = () => {
         setRetrying(false);
         setStatus('error');
+        setShowControls(true);
         setIsPlaying(false);
       };
       video.addEventListener('loadedmetadata', handleLoaded);
@@ -227,6 +331,7 @@ export function VideoPlayerModal({
       };
     } else {
       setStatus('error');
+      setShowControls(true);
     }
 
     return () => {
@@ -244,7 +349,13 @@ export function VideoPlayerModal({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (drawerOpen) {
+          setDrawerOpen(false);
+        } else {
+          onClose();
+        }
+      }
       if (e.key === ' ' && videoRef.current) {
         e.preventDefault();
         if (videoRef.current.paused) {
@@ -252,14 +363,18 @@ export function VideoPlayerModal({
         } else {
           videoRef.current.pause();
         }
+        revealControls();
       }
       if (e.key === 'm' || e.key === 'M') {
         toggleMute();
       }
+      if (e.key === 'p' || e.key === 'P') {
+        void handlePiP();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, drawerOpen, revealControls]);
 
   useEffect(() => {
     const handleFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -276,6 +391,20 @@ export function VideoPlayerModal({
       video.pause();
       setIsPlaying(false);
     }
+    revealControls();
+  };
+
+  const handleStageTap = () => {
+    if (drawerOpen) {
+      setDrawerOpen(false);
+      return;
+    }
+    if (status !== 'playing') return;
+    if (showControls) {
+      setShowControls(false);
+    } else {
+      revealControls();
+    }
   };
 
   const toggleMute = () => {
@@ -283,6 +412,7 @@ export function VideoPlayerModal({
     if (!video) return;
     video.muted = !video.muted;
     setIsMuted(video.muted);
+    revealControls();
   };
 
   const handleVolumeChange = (val: number) => {
@@ -293,6 +423,7 @@ export function VideoPlayerModal({
       video.muted = val === 0;
       setIsMuted(val === 0);
     }
+    revealControls();
   };
 
   const toggleFullscreen = () => {
@@ -302,20 +433,70 @@ export function VideoPlayerModal({
     } else {
       document.exitFullscreen?.().catch(() => {});
     }
+    revealControls();
   };
 
   const handlePiP = async () => {
-    const video = videoRef.current;
-    if (!video || !document.pictureInPictureEnabled) return;
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-      } else {
-        await video.requestPictureInPicture();
+    // 1) Native Android OS Picture-in-Picture over other apps (inside APK)
+    if (window.AndroidPiP?.enterPip) {
+      const ok = window.AndroidPiP.enterPip();
+      if (ok) {
+        setShowControls(false);
+        setDrawerOpen(false);
+        return;
       }
-    } catch {
-      // ignore PiP rejection
     }
+
+    // 2) Browser Picture-in-Picture API (floats over other tabs/apps)
+    const video = videoRef.current;
+    if (!video) return;
+    if (document.pictureInPictureElement) {
+      try {
+        await document.exitPictureInPicture();
+        return;
+      } catch {
+        // ignore exit error
+      }
+    }
+
+    if (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function') {
+      try {
+        await video.requestPictureInPicture();
+        return;
+      } catch {
+        showPipMessage(
+          t(
+            'شغّل البث أولًا ثم اضغط على الشاشة العائمة',
+            'Start playback first, then tap Floating PiP'
+          )
+        );
+        return;
+      }
+    }
+
+    // 3) Safari / iOS inline webkit PiP fallback
+    const webkitVideo = video as HTMLVideoElement & {
+      webkitSupportsPresentationMode?: (mode: string) => boolean;
+      webkitSetPresentationMode?: (mode: string) => void;
+    };
+    if (
+      webkitVideo.webkitSupportsPresentationMode?.('picture-in-picture') &&
+      webkitVideo.webkitSetPresentationMode
+    ) {
+      try {
+        webkitVideo.webkitSetPresentationMode('picture-in-picture');
+        return;
+      } catch {
+        // fall through to message
+      }
+    }
+
+    showPipMessage(
+      t(
+        'هذا المتصفح لا يدعم الشاشة العائمة فوق التطبيقات',
+        'This browser does not support Picture-in-Picture overlay'
+      )
+    );
   };
 
   const handleQualityChange = (idx: number) => {
@@ -324,274 +505,349 @@ export function VideoPlayerModal({
       hlsRef.current.autoLevelCapping = idx === -1 ? -1 : idx;
       hlsRef.current.currentLevel = idx;
     }
+    revealControls();
+  };
+
+  const handleClose = () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    onClose();
   };
 
   const displayName = getChannelName(channel, lang);
+  const controlsVisible = !isInPip && (showControls || status !== 'playing' || drawerOpen);
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-0 md:p-4 overflow-y-auto"
+      ref={containerRef}
+      className="fixed inset-0 z-50 w-screen h-[100dvh] bg-black overflow-hidden select-none"
       role="dialog"
       aria-modal="true"
       aria-label={t(`مشاهدة ${displayName}`, `Watching ${displayName}`)}
+      onMouseMove={() => {
+        if (status === 'playing' && !isInPip) revealControls();
+      }}
     >
-      <div className="w-full max-w-6xl bg-[#0b1829] md:rounded-2xl border-0 md:border border-slate-700/60 overflow-hidden shadow-2xl flex flex-col max-h-[100dvh] md:max-h-[92vh]">
-        {/* Top bar */}
-        <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#093259] text-white shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <ChannelLogo channel={channel} size="sm" />
-            <h2 className="font-display font-bold text-base truncate leading-tight">
+      {/* Fullscreen video stage */}
+      <video
+        ref={videoRef}
+        playsInline
+        autoPlay
+        onClick={handleStageTap}
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        className="w-full h-full object-contain bg-black cursor-pointer"
+      />
+
+      {/* Loading overlay */}
+      {status === 'loading' && (
+        <div className="absolute inset-0 bg-[#050c14]/95 flex flex-col items-center justify-center gap-4 text-white pointer-events-none">
+          <ChannelLogo channel={channel} size="lg" />
+          <div className="flex items-center gap-2 text-sm text-slate-300 font-display">
+            <RefreshCw className="w-4 h-4 animate-spin text-[#e5a93b]" />
+            <span>
+              {retrying
+                ? t('إعادة الاتصال تلقائيًا...', 'Reconnecting...')
+                : displayName}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* No stream / error overlay */}
+      {(status === 'no-stream' || status === 'error') && (
+        <div className="absolute inset-0 bg-gradient-to-b from-[#071626] to-[#040b13] flex flex-col items-center justify-center gap-3 p-6 text-center text-white">
+          <ChannelLogo channel={channel} size="lg" />
+          <h3 className="font-display font-bold text-lg text-white">
+            {displayName}
+          </h3>
+          {status === 'error' && activeUrl && (
+            <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="px-4 py-2 rounded-xl bg-[#0b58b3] hover:bg-[#0e68d1] text-white text-xs font-display font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {t('إعادة المحاولة', 'Retry')}
+              </button>
+              {!isLowDataActive && (
+                <button
+                  type="button"
+                  onClick={toggleDataSaver}
+                  className="px-4 py-2 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-display font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <SignalLow className="w-3.5 h-3.5" />
+                  {t('التبديل لبيانات منخفضة', 'Switch to Low Data')}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Non-intrusive PiP notice */}
+      {pipNotice && !isInPip && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-xl bg-black/85 border border-white/20 text-white text-xs font-display font-bold shadow-lg whitespace-nowrap">
+          {pipNotice}
+        </div>
+      )}
+
+      {/* Floating top overlay bar */}
+      <div
+        className={`absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 sm:px-5 pt-safe py-3 bg-gradient-to-b from-black/85 via-black/50 to-transparent text-white transition-opacity duration-200 ${
+          controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ChannelLogo channel={channel} size="sm" />
+          <div className="min-w-0">
+            <h2 className="font-display font-bold text-sm sm:text-base truncate leading-tight">
               {displayName}
             </h2>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={toggleDataSaver}
-              className={`h-9 px-2.5 rounded-xl text-[11px] font-display font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                isLowDataActive
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50'
-                  : 'bg-white/10 text-white/85 hover:bg-white/20'
-              }`}
-              title={t('وضع الإنترنت الضعيف وبيانات الهاتف', 'Weak internet & mobile data mode')}
-              aria-label={t('وضع الإنترنت الضعيف وبيانات الهاتف', 'Weak internet & mobile data mode')}
-            >
-              {isLowDataActive ? (
-                <SignalLow className="w-4 h-4" />
-              ) : (
-                <Wifi className="w-4 h-4" />
-              )}
-              <span className="hidden sm:inline">
-                {isLowDataActive
-                  ? t('بيانات منخفضة', 'Data Saver')
-                  : t('جودة عادية', 'Standard')}
+            {status === 'playing' && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-display font-bold text-red-400">
+                <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                {t('مباشر', 'LIVE')}
               </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleFavorite(channel.id)}
-              className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
-                isFavorite
-                  ? 'bg-[#e5a93b]/20 text-[#e5a93b]'
-                  : 'hover:bg-white/10 text-white/80'
-              }`}
-              title={isFavorite ? t('إزالة من المفضلة', 'Remove from favorites') : t('إضافة للمفضلة', 'Add to favorites')}
-              aria-label={isFavorite ? t('إزالة من المفضلة', 'Remove from favorites') : t('إضافة للمفضلة', 'Add to favorites')}
-            >
-              <Star className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-w-[40px] min-h-[40px] rounded-xl hover:bg-white/15 flex items-center justify-center transition-colors cursor-pointer"
-              aria-label={t('إغلاق المشغل', 'Close player')}
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Body split: Player + Related Channels */}
-        <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto">
-          {/* Player column */}
-          <div className="flex-1 flex flex-col min-w-0 bg-black">
-            <div
-              ref={containerRef}
-              className="relative aspect-video bg-black w-full overflow-hidden group"
-            >
-              <video
-                ref={videoRef}
-                playsInline
-                autoPlay
-                onClick={togglePlay}
-                onPlay={() => setIsPlaying(true)}
-                onPause={() => setIsPlaying(false)}
-                className="w-full h-full object-contain cursor-pointer"
-              />
-
-              {/* Quiet minimal stage for loading */}
-              {status === 'loading' && (
-                <div className="absolute inset-0 bg-[#050c14] flex flex-col items-center justify-center gap-4 text-white">
-                  <ChannelLogo channel={channel} size="lg" />
-                  <div className="flex items-center gap-2 text-sm text-slate-300 font-display">
-                    <RefreshCw className="w-4 h-4 animate-spin text-[#e5a93b]" />
-                    <span>
-                      {retrying
-                        ? t('إعادة الاتصال تلقائيًا...', 'Reconnecting...')
-                        : displayName}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {(status === 'no-stream' || status === 'error') && (
-                <div className="absolute inset-0 bg-gradient-to-b from-[#071626] to-[#040b13] flex flex-col items-center justify-center gap-3 p-6 text-center text-white">
-                  <ChannelLogo channel={channel} size="lg" />
-                  <h3 className="font-display font-bold text-lg text-white">
-                    {displayName}
-                  </h3>
-                  {status === 'error' && activeUrl && (
-                    <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
-                      <button
-                        type="button"
-                        onClick={() => setReloadNonce((n) => n + 1)}
-                        className="px-4 py-2 rounded-xl bg-[#0b58b3] hover:bg-[#0e68d1] text-white text-xs font-display font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        {t('إعادة المحاولة', 'Retry')}
-                      </button>
-                      {!isLowDataActive && (
-                        <button
-                          type="button"
-                          onClick={toggleDataSaver}
-                          className="px-4 py-2 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-display font-bold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <SignalLow className="w-3.5 h-3.5" />
-                          {t('التبديل لبيانات منخفضة', 'Switch to Low Data')}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Controls bar when stream is active */}
-              {status === 'playing' && (
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-3 pt-10 pb-2.5 flex items-center justify-between gap-2 text-white">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={togglePlay}
-                      className="min-w-[40px] min-h-[40px] rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer"
-                      aria-label={isPlaying ? t('إيقاف مؤقت', 'Pause') : t('تشغيل', 'Play')}
-                    >
-                      {isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleMute}
-                      className="min-w-[40px] min-h-[40px] rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer"
-                      aria-label={isMuted ? t('إلغاء الكتم', 'Unmute') : t('كتم الصوت', 'Mute')}
-                    >
-                      {isMuted || volume === 0 ? (
-                        <VolumeX className="w-5 h-5" />
-                      ) : (
-                        <Volume2 className="w-5 h-5" />
-                      )}
-                    </button>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={isMuted ? 0 : volume}
-                      onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                      className="w-16 sm:w-24 accent-[#e5a93b] cursor-pointer hidden sm:block"
-                      aria-label={t('مستوى الصوت', 'Volume')}
-                    />
-                    <span className="flex items-center gap-1.5 text-xs font-display font-bold text-red-400 ms-2">
-                      <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                      {t('مباشر', 'LIVE')}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    {qualities.length > 0 && (
-                      <select
-                        value={activeQuality}
-                        onChange={(e) => handleQualityChange(Number(e.target.value))}
-                        className="bg-black/70 border border-white/25 rounded-lg px-2 py-1 text-xs font-medium text-white focus:outline-none cursor-pointer"
-                        aria-label={t('جودة الفيديو', 'Video quality')}
-                      >
-                        <option value={-1}>{t('تلقائي', 'Auto')}</option>
-                        {qualities.map((q) => (
-                          <option key={q.index} value={q.index}>
-                            {q.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handlePiP}
-                      className="min-w-[40px] min-h-[40px] rounded-lg hover:bg-white/15 hidden sm:flex items-center justify-center cursor-pointer"
-                      title={t('صورة داخل صورة', 'Picture in Picture')}
-                      aria-label={t('صورة داخل صورة', 'Picture in Picture')}
-                    >
-                      <PictureInPicture2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleFullscreen}
-                      className="min-w-[40px] min-h-[40px] rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer"
-                      aria-label={isFullscreen ? t('إنهاء ملء الشاشة', 'Exit fullscreen') : t('ملء الشاشة', 'Fullscreen')}
-                    >
-                      {isFullscreen ? (
-                        <Minimize2 className="w-4 h-4" />
-                      ) : (
-                        <Maximize2 className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Server switcher shown ONLY when server options exist */}
-            {serverOptions.length > 0 && (
-              <div className="px-4 py-3 bg-[#0e2036] border-t border-slate-700/50 flex items-center gap-2 flex-wrap">
-                {serverOptions.map((srv) => (
-                  <button
-                    key={srv.id}
-                    type="button"
-                    onClick={() => setSelectedServer(srv.id)}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-display font-bold transition-colors cursor-pointer ${
-                      selectedServer === srv.id
-                        ? srv.id === 'custom'
-                          ? 'bg-[#e5a93b] text-slate-950'
-                          : 'bg-[#0b58b3] text-white'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    {srv.label}
-                  </button>
-                ))}
-              </div>
             )}
           </div>
+        </div>
 
-          {/* Related channels rail */}
-          <aside className={`lg:w-72 bg-[#081523] border-t lg:border-t-0 ${isEn ? 'lg:border-l' : 'lg:border-r'} border-slate-700/50 flex flex-col max-h-60 lg:max-h-none`}>
-            <div className="px-4 py-3 border-b border-slate-700/50 flex items-center justify-between text-xs font-display font-bold text-slate-300 shrink-0">
-              <span>{t('قنوات أخرى', 'More Channels')}</span>
-              <span className="tabular-nums text-slate-500">{relatedChannels.length}</span>
-            </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-800/70">
-              {relatedChannels.slice(0, 40).map((item) => {
-                const active = item.id === channel.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectChannel(item)}
-                    className={`w-full px-3 py-2.5 flex items-center gap-3 ${isEn ? 'text-left' : 'text-right'} transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#0b58b3]/30 text-white'
-                        : 'hover:bg-white/5 text-slate-300'
-                    }`}
-                  >
-                    <ChannelLogo channel={item} size="sm" />
-                    <p className="font-display font-semibold text-sm truncate leading-snug flex-1 min-w-0">
-                      {getChannelName(item, lang)}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </aside>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Floating Picture-in-Picture over other apps */}
+          <button
+            type="button"
+            onClick={() => void handlePiP()}
+            className="h-9 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-display font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+            title={t('تشغيل كشاشة فوق التطبيقات الأخرى', 'Float over other apps (PiP)')}
+            aria-label={t('شاشة فوق التطبيقات الأخرى', 'Float over other apps')}
+          >
+            <PictureInPicture2 className="w-4 h-4 text-[#e5a93b]" />
+            <span className="hidden sm:inline">
+              {t('شاشة عائمة', 'Floating PiP')}
+            </span>
+          </button>
+
+          {/* Data Saver quick toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              toggleDataSaver();
+              revealControls();
+            }}
+            className={`h-9 px-2.5 rounded-xl text-[11px] font-display font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+              isLowDataActive
+                ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50'
+                : 'bg-white/10 text-white/85 hover:bg-white/20'
+            }`}
+            title={t('وضع الإنترنت الضعيف وبيانات الهاتف', 'Weak internet & mobile data mode')}
+            aria-label={t('وضع الإنترنت الضعيف وبيانات الهاتف', 'Weak internet & mobile data mode')}
+          >
+            {isLowDataActive ? (
+              <SignalLow className="w-4 h-4" />
+            ) : (
+              <Wifi className="w-4 h-4" />
+            )}
+            <span className="hidden md:inline">
+              {isLowDataActive
+                ? t('بيانات منخفضة', 'Data Saver')
+                : t('جودة عادية', 'Standard')}
+            </span>
+          </button>
+
+          {/* Related channels drawer toggle */}
+          {relatedChannels.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setDrawerOpen((o) => !o)}
+              className={`min-w-[38px] h-9 px-2.5 rounded-xl flex items-center justify-center gap-1 text-[11px] font-display font-bold transition-colors cursor-pointer ${
+                drawerOpen ? 'bg-[#0b58b3] text-white' : 'bg-white/10 hover:bg-white/20 text-white'
+              }`}
+              title={t('قنوات أخرى', 'More channels')}
+              aria-label={t('قنوات أخرى', 'More channels')}
+            >
+              <ListVideo className="w-4 h-4" />
+              <span className="hidden md:inline">{t('القنوات', 'Channels')}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onToggleFavorite(channel.id)}
+            className={`min-w-[38px] h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+              isFavorite
+                ? 'bg-[#e5a93b]/25 text-[#e5a93b]'
+                : 'bg-white/10 hover:bg-white/20 text-white/85'
+            }`}
+            title={isFavorite ? t('إزالة من المفضلة', 'Remove from favorites') : t('إضافة للمفضلة', 'Add to favorites')}
+            aria-label={isFavorite ? t('إزالة من المفضلة', 'Remove from favorites') : t('إضافة للمفضلة', 'Add to favorites')}
+          >
+            <Star className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClose}
+            className="min-w-[38px] h-9 rounded-xl bg-white/10 hover:bg-rose-600/80 flex items-center justify-center transition-colors cursor-pointer"
+            aria-label={t('إغلاق المشغل', 'Close player')}
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
       </div>
+
+      {/* Floating bottom overlay bar (Controls + Servers) */}
+      <div
+        className={`absolute inset-x-0 bottom-0 z-20 px-3 sm:px-5 pb-safe pb-3 pt-12 bg-gradient-to-t from-black/90 via-black/55 to-transparent text-white space-y-2.5 transition-opacity duration-200 ${
+          controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        {serverOptions.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {serverOptions.map((srv) => (
+              <button
+                key={srv.id}
+                type="button"
+                onClick={() => {
+                  setSelectedServer(srv.id);
+                  revealControls();
+                }}
+                className={`px-3 py-1 rounded-lg text-[11px] font-display font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  selectedServer === srv.id
+                    ? srv.id === 'custom'
+                      ? 'bg-[#e5a93b] text-slate-950'
+                      : 'bg-[#0b58b3] text-white'
+                    : 'bg-white/15 text-slate-200 hover:bg-white/25'
+                }`}
+              >
+                {srv.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {status === 'playing' && (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={togglePlay}
+                className="min-w-[40px] min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                aria-label={isPlaying ? t('إيقاف مؤقت', 'Pause') : t('تشغيل', 'Play')}
+              >
+                {isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+              </button>
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="min-w-[40px] min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                aria-label={isMuted ? t('إلغاء الكتم', 'Unmute') : t('كتم الصوت', 'Mute')}
+              >
+                {isMuted || volume === 0 ? (
+                  <VolumeX className="w-5 h-5" />
+                ) : (
+                  <Volume2 className="w-5 h-5" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={isMuted ? 0 : volume}
+                onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                className="w-16 sm:w-24 accent-[#e5a93b] cursor-pointer hidden sm:block"
+                aria-label={t('مستوى الصوت', 'Volume')}
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {qualities.length > 0 && (
+                <select
+                  value={activeQuality}
+                  onChange={(e) => handleQualityChange(Number(e.target.value))}
+                  className="bg-black/75 border border-white/25 rounded-xl px-2 py-1.5 text-xs font-medium text-white focus:outline-none cursor-pointer"
+                  aria-label={t('جودة الفيديو', 'Video quality')}
+                >
+                  <option value={-1}>{t('تلقائي', 'Auto')}</option>
+                  {qualities.map((q) => (
+                    <option key={q.index} value={q.index}>
+                      {q.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={() => void handlePiP()}
+                className="min-w-[40px] min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                title={t('تشغيل كشاشة فوق التطبيقات الأخرى', 'Float over other apps (PiP)')}
+                aria-label={t('شاشة فوق التطبيقات الأخرى', 'Float over other apps')}
+              >
+                <PictureInPicture2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="min-w-[40px] min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                aria-label={isFullscreen ? t('إنهاء ملء الشاشة', 'Exit fullscreen') : t('ملء الشاشة', 'Fullscreen')}
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Slide-over related channels drawer (keeps video 100% fullscreen when closed) */}
+      {drawerOpen && !isInPip && (
+        <aside
+          className={`absolute inset-y-0 ${isEn ? 'right-0 border-l' : 'left-0 border-r'} z-30 w-72 max-w-[82vw] bg-[#081523]/95 backdrop-blur-md border-slate-700/70 flex flex-col pt-16 pb-safe shadow-2xl`}
+        >
+          <div className="px-4 py-3 border-b border-slate-700/60 flex items-center justify-between text-xs font-display font-bold text-slate-200 shrink-0">
+            <span>{t('قنوات أخرى', 'More Channels')}</span>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(false)}
+              className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer"
+              aria-label={t('إغلاق القائمة', 'Close list')}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-800/70">
+            {relatedChannels.slice(0, 40).map((item) => {
+              const active = item.id === channel.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectChannel(item);
+                    setDrawerOpen(false);
+                  }}
+                  className={`w-full px-3 py-2.5 flex items-center gap-3 ${isEn ? 'text-left' : 'text-right'} transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#0b58b3]/40 text-white'
+                      : 'hover:bg-white/5 text-slate-300'
+                  }`}
+                >
+                  <ChannelLogo channel={item} size="sm" />
+                  <p className="font-display font-semibold text-sm truncate leading-snug flex-1 min-w-0">
+                    {getChannelName(item, lang)}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+      )}
     </div>
   );
 }

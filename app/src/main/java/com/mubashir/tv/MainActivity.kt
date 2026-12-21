@@ -1,12 +1,18 @@
 package com.mubashir.tv
 
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -28,8 +34,33 @@ class MainActivity : AppCompatActivity() {
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
+    @Volatile
+    private var isVideoPlaying: Boolean = false
+
     private val appHost = "appassets.androidplatform.net"
     private val entryUrl = "https://$appHost/assets/www/index.html"
+
+    inner class AndroidPipBridge {
+        @JavascriptInterface
+        fun isPipSupported(): Boolean {
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        }
+
+        @JavascriptInterface
+        fun setVideoPlaying(playing: Boolean) {
+            isVideoPlaying = playing
+        }
+
+        @JavascriptInterface
+        fun enterPip(): Boolean {
+            if (!isPipSupported()) return false
+            runOnUiThread {
+                enterPipMode()
+            }
+            return !isFinishing
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,7 +71,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(0xFF071422.toInt())
+            setBackgroundColor(0xFF000000.toInt())
         }
 
         val assetLoader = WebViewAssetLoader.Builder()
@@ -74,6 +105,8 @@ class MainActivity : AppCompatActivity() {
                 displayZoomControls = false
                 textZoom = 100
             }
+
+            addJavascriptInterface(AndroidPipBridge(), "AndroidPiP")
 
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
@@ -151,6 +184,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun enterPipMode(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
+        return try {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            enterPictureInPictureMode(params)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (isVideoPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            enterPipMode()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            hideSystemBars()
+        } else if (customView == null) {
+            showSystemBars()
+        }
+        webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('android-pip-change',{detail:{active:$isInPictureInPictureMode}}));",
+            null
+        )
+    }
+
     private fun openAssetResponse(assetPath: String): WebResourceResponse? {
         return try {
             val stream = assets.open(assetPath)
@@ -207,7 +276,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        webView.onPause()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !isInPictureInPictureMode) {
+            webView.onPause()
+        }
         super.onPause()
     }
 
