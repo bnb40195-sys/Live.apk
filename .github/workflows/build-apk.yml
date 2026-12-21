@@ -6,6 +6,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
@@ -58,23 +61,35 @@ jobs:
             exit 1
           fi
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+
+      - name: Verify Android SDK and configure local.properties
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          if [ -z "${SDK_ROOT}" ] || [ ! -d "${SDK_ROOT}" ]; then
+            echo "ERROR: Android SDK directory not found (ANDROID_HOME=${ANDROID_HOME:-unset})."
+            exit 1
+          fi
+          if [ ! -d "${SDK_ROOT}/platforms/android-36" ]; then
+            echo "ERROR: Missing Android platform android-36 under ${SDK_ROOT}/platforms"
+            exit 1
+          fi
+          if [ ! -d "${SDK_ROOT}/build-tools/36.0.0" ]; then
+            echo "ERROR: Missing Android build-tools 36.0.0 under ${SDK_ROOT}/build-tools"
+            exit 1
+          fi
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "sdk.dir=${SDK_ROOT}" > local.properties
+          echo "Verified Android SDK at ${SDK_ROOT} (platform android-36, build-tools 36.0.0)"
+
       - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
-
-      - name: Setup Android SDK
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
-          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
-          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "${SDKMANAGER}" ]; then
-            echo "ERROR: sdkmanager not found at ${SDKMANAGER}"
-            exit 1
-          fi
-          yes | "${SDKMANAGER}" --licenses >/dev/null || true
-          "${SDKMANAGER}" "platform-tools" "platforms;android-36" "build-tools;35.0.0"
 
       - name: Create temporary debug keystore
         run: |
@@ -118,6 +133,6 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Remove temporary debug keystore
+      - name: Cleanup temporary files
         if: always()
-        run: rm -f ./debug.keystore
+        run: rm -f ./debug.keystore local.properties

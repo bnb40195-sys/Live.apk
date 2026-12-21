@@ -27,9 +27,9 @@ npm run lint     # فحص TypeScript
 | **compileSdk** | **36** |
 | **targetSdk** | **35** |
 | **minSdk** | **24** (Android 7.0+) |
-| **Build-Tools** | **35.0.0** |
+| **Build-Tools** | **36.0.0** |
 
-> **ملاحظة:** في AGP 9.1.1 دعم لغة Kotlin مدمج تلقائيًا داخل الملحق، لذلك لا يحتاج المشروع إلى إضافة `org.jetbrains.kotlin.android`.
+> **ملاحظة:** في AGP 9.1.1 دعم لغة Kotlin مدمج تلقائيًا داخل الملحق، لذلك لا يحتاج المشروع إلى إضافة `org.jetbrains.kotlin.android`، ويتم إعداد Android SDK عبر `android-actions/setup-android@v4` مع إنشاء `local.properties` تلقائيًا أثناء البناء.
 
 ---
 

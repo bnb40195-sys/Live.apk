@@ -46,7 +46,7 @@ class MainActivity : AppCompatActivity() {
         val assetLoader = WebViewAssetLoader.Builder()
             .setDomain(appHost)
             .addPathHandler("/assets/aistudio/") { path ->
-                openAssetResponse("www/assets/aistudio/$path")
+                openAssetResponse("www/assets/aistudio/${path.trimStart('/')}")
             }
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
@@ -104,7 +104,7 @@ class MainActivity : AppCompatActivity() {
 
             webChromeClient = object : WebChromeClient() {
                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                    if (customView != null) {
+                    if (view == null || customView != null) {
                         callback?.onCustomViewHidden()
                         return
                     }
