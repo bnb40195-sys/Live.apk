@@ -1,0 +1,6 @@
+{
+  "name": "مباشر TV - القنوات والمباريات",
+  "description": "تطبيق مشاهدة المباريات والقنوات العربية والرياضية بث مباشر مع تنظيم حسب الدول والباقات ومشغل HLS مدمج وإمكانية استيراد قوائم M3U.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

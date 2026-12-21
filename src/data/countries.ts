@@ -1,0 +1,26 @@
+import type { CountryInfo } from '../types/tv';
+
+export const ARAB_COUNTRIES: CountryInfo[] = [
+  { code: 'DZ', nameEn: 'ALGERIA', nameAr: 'الجزائر' },
+  { code: 'MA', nameEn: 'MOROCCO', nameAr: 'المغرب' },
+  { code: 'TN', nameEn: 'TUNISIA', nameAr: 'تونس' },
+  { code: 'LY', nameEn: 'LIBYA', nameAr: 'ليبيا' },
+  { code: 'EG', nameEn: 'EGYPT', nameAr: 'مصر' },
+  { code: 'SA', nameEn: 'SAUDI ARABIA', nameAr: 'السعودية' },
+  { code: 'AE', nameEn: 'UAE', nameAr: 'الإمارات' },
+  { code: 'PS', nameEn: 'PALESTINE', nameAr: 'فلسطين' },
+  { code: 'JO', nameEn: 'JORDAN', nameAr: 'الأردن' },
+  { code: 'LB', nameEn: 'LEBANON', nameAr: 'لبنان' },
+  { code: 'SY', nameEn: 'SYRIA', nameAr: 'سوريا' },
+  { code: 'IQ', nameEn: 'IRAQ', nameAr: 'العراق' },
+  { code: 'KW', nameEn: 'KUWAIT', nameAr: 'الكويت' },
+  { code: 'BH', nameEn: 'BAHRAIN', nameAr: 'البحرين' },
+  { code: 'QA', nameEn: 'QATAR', nameAr: 'قطر' },
+  { code: 'YE', nameEn: 'YEMEN', nameAr: 'اليمن' },
+  { code: 'OM', nameEn: 'OMAN', nameAr: 'عمان' },
+  { code: 'SD', nameEn: 'SUDAN', nameAr: 'السودان' },
+  { code: 'MR', nameEn: 'MAURITANIA', nameAr: 'موريتانيا' },
+  { code: 'DJ', nameEn: 'DJIBOUTI', nameAr: 'جيبوتي' },
+  { code: 'SO', nameEn: 'SOMALIA', nameAr: 'الصومال' },
+  { code: 'KM', nameEn: 'COMOROS', nameAr: 'جزر القمر' },
+];
