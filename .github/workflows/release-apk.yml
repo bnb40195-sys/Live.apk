@@ -37,7 +37,7 @@ jobs:
 
       - name: Build web bundle for Android WebView
         run: |
-          npm install --no-audit --no-fund
+          npm install --legacy-peer-deps --no-audit --no-fund
           npm run build -- --base=./
           rm -rf app/src/main/assets/www
           mkdir -p app/src/main/assets/www
@@ -73,12 +73,24 @@ jobs:
             echo "ERROR: Android SDK directory not found (ANDROID_HOME=${ANDROID_HOME:-unset})."
             exit 1
           fi
+          if [ ! -d "${SDK_ROOT}/platforms/android-36" ] || [ ! -d "${SDK_ROOT}/build-tools/36.0.0" ]; then
+            echo "Missing expected SDK components; installing via sdkmanager..."
+            SDKMANAGER="$(command -v sdkmanager || echo "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager")"
+            if [ -x "${SDKMANAGER}" ]; then
+              set +o pipefail
+              yes | "${SDKMANAGER}" --licenses >/dev/null || true
+              set -o pipefail
+              "${SDKMANAGER}" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+            fi
+          fi
           if [ ! -d "${SDK_ROOT}/platforms/android-36" ]; then
             echo "ERROR: Missing Android platform android-36 under ${SDK_ROOT}/platforms"
+            ls -la "${SDK_ROOT}/platforms" || true
             exit 1
           fi
           if [ ! -d "${SDK_ROOT}/build-tools/36.0.0" ]; then
             echo "ERROR: Missing Android build-tools 36.0.0 under ${SDK_ROOT}/build-tools"
+            ls -la "${SDK_ROOT}/build-tools" || true
             exit 1
           fi
           echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
