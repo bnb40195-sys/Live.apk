@@ -60,15 +60,15 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ---
 
-## البناء التلقائي عبر GitHub Actions
+## البناء التلقائي والتنزيل عبر GitHub Actions وGitHub Releases
 
 ### 1. بناء نسخة الاختبار (`build-apk.yml`)
 - الملف: `.github/workflows/build-apk.yml`
 - يعمل تلقائيًا عند كل `push` إلى فرع `main`، ويمكن تشغيله يدويًا عبر `workflow_dispatch`.
-- يتحقق من `agp = "9.1.1"` في `gradle/libs.versions.toml` ويفحص Java 17 ويُعدّ Gradle `9.3.1` وAndroid SDK `36`.
+- يتحقق من `agp = "9.1.1"` في `gradle/libs.versions.toml` ويفحص Java 17 ويُعدّ Gradle `9.3.1` وAndroid SDK `36` (`build-tools;36.0.0`).
 - ينشئ `./debug.keystore` مؤقتًا (ويحذفه بعد الانتهاء ولا يرفعه أبدًا).
 - ينفّذ `gradle :app:assembleDebug --stacktrace --no-daemon`.
-- يرفع فقط ملف `app/build/outputs/apk/debug/app-debug.apk` باسم **`app-debug-apk`**.
+- يرفع فقط ملف `app/build/outputs/apk/debug/app-debug.apk` كعنصر **`app-debug-apk`** وينشره مباشرةً في **GitHub Releases** تحت الوسم `latest-debug`.
 
 ### 2. بناء نسخة الإصدار (`release-apk.yml`)
 - الملف: `.github/workflows/release-apk.yml`
@@ -78,7 +78,7 @@ app/build/outputs/apk/debug/app-debug.apk
   - `ANDROID_KEYSTORE_PASSWORD`
   - `ANDROID_KEY_ALIAS`
   - `ANDROID_KEY_PASSWORD`
-- يرفع ملف Release APK باسم **`app-release-apk`**.
+- يرفع ملف Release APK كعنصر **`app-release-apk`** وينشره مباشرةً في **GitHub Releases** (تحت وسم الإصدار مثل `v1.0.0` أو `release-latest`).
 
 ---
 
@@ -87,8 +87,8 @@ app/build/outputs/apk/debug/app-debug.apk
 ```text
 .
 ├── .github/workflows/
-│   ├── build-apk.yml        # بناء ورفع app-debug-apk
-│   └── release-apk.yml      # بناء ورفع app-release-apk
+│   ├── build-apk.yml        # بناء ورفع ونشر app-debug-apk
+│   └── release-apk.yml      # بناء ورفع ونشر app-release-apk
 ├── gradle/
 │   └── libs.versions.toml   # AGP 9.1.1 وإصدارات AndroidX
 ├── app/

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-debug-apk:
@@ -144,6 +144,19 @@ jobs:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish Debug APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-debug
+          target_commitish: ${{ github.sha }}
+          name: "Mubashir TV Debug APK (Latest)"
+          body: "Automated debug APK build from commit ${{ github.sha }}."
+          prerelease: true
+          make_latest: "false"
+          generate_release_notes: false
+          files: app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
 
       - name: Cleanup temporary files
         if: always()
